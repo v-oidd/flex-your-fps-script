@@ -27,6 +27,14 @@ local function readPlayerFPS(player: Player?): number?
     return label and tonumber(label.Text:match("%d+")) or nil
 end
 
+local function getPlayerNames(): { string }
+    local names = {}
+    for _, player in Players:GetPlayers() do
+        table.insert(names, player.Name)
+    end
+    return names
+end
+
 -- Guards
 if getgenv and getgenv().FLEXER_LOADED then
     return notify("Warning", "Flexer V3 is already loaded")
@@ -100,46 +108,78 @@ RunService.PostSimulation:Connect(function()
 end)
 
 -- UI
-local Library = loadstring(game:HttpGet(
-    "https://gitlab.com/Tsuniox/lua-stuff/-/raw/master/UILIB.lua"
-))()
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 
-local Window = Library:CreateWindow("Flexer V3")
+local Window = Rayfield:CreateWindow({
+    Name = "Flexer V3",
+    LoadingTitle = "Flexer V3",
+    LoadingSubtitle = "by .void__",
+    ConfigurationSaving = { Enabled = false },
+    KeySystem = false,
+})
 
 do
-    local folder = Window:CreateFolder("FPS Modifier")
+    local tab = Window:CreateTab("FPS Modifier", "gauge")
 
-    folder:Toggle("Enable FPS Spoof", function(state)
-        Config.enabled = state
-    end)
+    tab:CreateToggle({
+        Name = "Enable FPS Spoof",
+        CurrentValue = Config.enabled,
+        Callback = function(state)
+            Config.enabled = state
+        end,
+    })
 
-    folder:Toggle("Realistic Variance", function(state)
-        Config.realistic = state
-    end)
+    tab:CreateToggle({
+        Name = "Realistic Variance",
+        CurrentValue = Config.realistic,
+        Callback = function(state)
+            Config.realistic = state
+        end,
+    })
 
-    folder:Box("Target FPS", "number", function(text)
-        Config.value = tonumber(text) or Config.value
-    end)
+    tab:CreateInput({
+        Name = "Target FPS",
+        PlaceholderText = tostring(Config.value),
+        RemoveTextAfterFocusLost = false,
+        Callback = function(text)
+            Config.value = tonumber(text) or Config.value
+        end,
+    })
 
-    folder:Box("Variance Range", "number", function(text)
-        Config.realisticRange = tonumber(text) or Config.realisticRange
-    end)
+    tab:CreateInput({
+        Name = "Variance Range",
+        PlaceholderText = tostring(Config.realisticRange),
+        RemoveTextAfterFocusLost = false,
+        Callback = function(text)
+            Config.realisticRange = tonumber(text) or Config.realisticRange
+        end,
+    })
 end
 
 do
-    local folder = Window:CreateFolder("FPS Copier")
+    local tab = Window:CreateTab("FPS Copier", "users")
 
-    folder:Toggle("Copy Player FPS", function(state)
-        Config.copy = state
-    end)
+    tab:CreateToggle({
+        Name = "Copy Player FPS",
+        CurrentValue = Config.copy,
+        Callback = function(state)
+            Config.copy = state
+        end,
+    })
 
-    local dropdown = folder:Dropdown("Target Player", Players:GetPlayers(), true, function(name)
-        Config.copyTarget = name
-    end)
+    local dropdown = tab:CreateDropdown({
+        Name = "Target Player",
+        Options = getPlayerNames(),
+        CurrentOption = {},
+        MultipleOptions = false,
+        Callback = function(options)
+            Config.copyTarget = options[1]
+        end,
+    })
 
     local function refreshPlayers()
         task.defer(function()
-            dropdown:Refresh(Players:GetPlayers())
+            dropdown:Refresh(getPlayerNames())
         end)
     end
 
@@ -152,4 +192,9 @@ if getgenv then
     getgenv().FLEXER_LOADED = true
 end
 
-notify("Flexer V3 Loaded", "Created by .void__", "rbxassetid://18911834990")
+Rayfield:Notify({
+    Title = "Flexer V3 Loaded",
+    Content = "Created by .void__",
+    Duration = 5,
+    Image = 18911834990,
+})
