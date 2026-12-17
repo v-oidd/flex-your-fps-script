@@ -9,6 +9,8 @@ local PLACE_ID = 18667984660
 local MIN_FPS  = 1
 local MAX_FPS  = 3500
 
+local BAD_FUNCTIONS = { "Crash", "HardCrash", "GPUCrash", "RAMCrash", "KillClient", "SetFPS" }
+
 -- Utilities
 local function notify(title: string, text: string, icon: string?)
     StarterGui:SetCore("SendNotification", {
@@ -51,6 +53,26 @@ end
 
 if not getupvalue then
     return notify("Error", "Executor missing getupvalue")
+end
+
+if not getgc then
+    return notify("Error", "Executor missing getgc")
+end
+
+if not hookfunction then
+    return notify("Error", "Executor missing hookfunction")
+end
+
+-- Anti-Crash / Function Hooks
+for _, v in pairs(getgc()) do
+    if type(v) == "function" then
+        local info = debug.getinfo(v)
+        local functionName = info and info.name
+
+        if info and info.source and info.source:find("=.Client.Core.Functions", 1, true) and table.find(BAD_FUNCTIONS, functionName) then
+            hookfunction(v, function() end)
+        end
+    end
 end
 
 -- Configuration
