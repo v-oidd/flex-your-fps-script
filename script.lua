@@ -3,6 +3,8 @@ local Players         = game:GetService("Players")
 local RunService      = game:GetService("RunService")
 local StarterGui      = game:GetService("StarterGui")
 local TeleportService = game:GetService("TeleportService")
+local TweenService    = game:GetService("TweenService")
+local CoreGui         = game:GetService("CoreGui")
 
 -- Constants
 local PLACE_ID = 18667984660
@@ -10,6 +12,14 @@ local MIN_FPS  = 1
 local MAX_FPS  = 3500
 
 local BAD_FUNCTIONS = { "Crash", "HardCrash", "GPUCrash", "RAMCrash", "KillClient", "SetFPS" }
+
+local UI = {
+    enabledToggle   = nil,
+    realisticToggle = nil,
+    copyToggle      = nil,
+    fpsInput        = nil,
+    rangeInput      = nil,
+}
 
 -- Utilities
 local function notify(title: string, text: string, icon: string?)
@@ -63,18 +73,6 @@ if not hookfunction then
     return notify("Error", "Executor missing hookfunction")
 end
 
--- Anti-Crash / Function Hooks
-for _, v in pairs(getgc()) do
-    if type(v) == "function" then
-        local info = debug.getinfo(v)
-        local functionName = info and info.name
-
-        if info and info.source and info.source:find("=.Client.Core.Functions", 1, true) and table.find(BAD_FUNCTIONS, functionName) then
-            hookfunction(v, function() end)
-        end
-    end
-end
-
 -- Configuration
 local Config = {
     enabled        = false,
@@ -84,6 +82,150 @@ local Config = {
     copy           = false,
     copyTarget     = nil :: string?,
 }
+
+local alertActive = false
+local hideAlertFn: (() -> ())? = nil
+
+local isForcedLow = false
+local savedConfig: {
+    enabled: boolean,
+    copy: boolean,
+    value: number,
+    realistic: boolean,
+    realisticRange: number,
+}? = nil
+
+local function hideBigAlert()
+    if hideAlertFn then
+        hideAlertFn()
+        hideAlertFn = nil
+    end
+end
+
+local function showBigAlert(message: string)
+    if alertActive then return end
+    alertActive = true
+
+    local parent = (gethui and gethui()) or CoreGui
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "FlexerAlert"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.Parent = parent
+
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(0.65, 0, 0, 110)
+    frame.Position = UDim2.new(0.5, 0, 0.25, 0)
+    frame.AnchorPoint = Vector2.new(0.5, 0.5)
+    frame.BackgroundColor3 = Color3.fromRGB(20, 20, 24)
+    frame.BackgroundTransparency = 0.15
+    frame.BorderSizePixel = 0
+    frame.Parent = gui
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 12)
+    corner.Parent = frame
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(255, 85, 85)
+    stroke.Thickness = 2
+    stroke.Parent = frame
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -32, 1, -24)
+    label.Position = UDim2.new(0.5, 0, 0.5, 0)
+    label.AnchorPoint = Vector2.new(0.5, 0.5)
+    label.BackgroundTransparency = 1
+    label.Text = message
+    label.TextColor3 = Color3.fromRGB(255, 255, 255)
+    label.Font = Enum.Font.GothamBold
+    label.TextSize = 22
+    label.TextWrapped = true
+    label.Parent = frame
+
+    hideAlertFn = function()
+        alertActive = false
+        task.spawn(function()
+            local fade = TweenService:Create(frame, TweenInfo.new(0.4), { BackgroundTransparency = 1 })
+            TweenService:Create(label, TweenInfo.new(0.4), { TextTransparency = 1 }):Play()
+            TweenService:Create(stroke, TweenInfo.new(0.4), { Transparency = 1 }):Play()
+            fade:Play()
+            fade.Completed:Wait()
+            gui:Destroy()
+        end)
+    end
+end
+
+local function syncUI()
+    if UI.enabledToggle   then UI.enabledToggle:Set(Config.enabled) end
+    if UI.copyToggle      then UI.copyToggle:Set(Config.copy) end
+    if UI.realisticToggle then UI.realisticToggle:Set(Config.realistic) end
+    if UI.fpsInput        then UI.fpsInput:Set(tostring(Config.value)) end
+    if UI.rangeInput      then UI.rangeInput:Set(tostring(Config.realisticRange)) end
+end
+
+local function forceLowFPS()
+    if not isForcedLow then
+        isForcedLow = true
+        savedConfig = {
+            enabled        = Config.enabled,
+            copy           = Config.copy,
+            value          = Config.value,
+            realistic      = Config.realistic,
+            realisticRange = Config.realisticRange,
+        }
+    end
+
+    Config.enabled        = true
+    Config.copy           = false
+    Config.value          = 4
+    Config.realistic      = true
+    Config.realisticRange = 3
+
+    syncUI()
+
+    showBigAlert(
+        "An admin is currently lagging you to check if you're spoofing. The script has temporarily decreased your FPS to make your FPS look real."
+    )
+end
+
+local function restoreFPS()
+    if not isForcedLow then return end
+    isForcedLow = false
+
+    if savedConfig then
+        Config.enabled        = savedConfig.enabled
+        Config.copy           = savedConfig.copy
+        Config.value          = savedConfig.value
+        Config.realistic      = savedConfig.realistic
+        Config.realisticRange = savedConfig.realisticRange
+        savedConfig = nil
+    end
+
+    syncUI()
+    hideBigAlert()
+end
+
+-- Anti-Crash / Function Hooks
+for _, v in pairs(getgc()) do
+    if type(v) == "function" then
+        local info = debug.getinfo(v)
+        local functionName = info and info.name
+
+        if info and info.source and info.source:find("=.Client.Core.Functions", 1, true) then
+            if table.find(BAD_FUNCTIONS, functionName) then
+                hookfunction(v, function()
+                    forceLowFPS()
+                end)
+            elseif functionName == "RestoreFPS" then
+                hookfunction(v, function()
+                    restoreFPS()
+                end)
+            end
+        end
+    end
+end
 
 -- FPS Hook (PreRender upvalue injection)
 local function findFpsTable()
@@ -144,7 +286,7 @@ local Window = Rayfield:CreateWindow({
 do
     local tab = Window:CreateTab("FPS Modifier", "gauge")
 
-    tab:CreateToggle({
+    UI.enabledToggle = tab:CreateToggle({
         Name = "Enable FPS Spoof",
         CurrentValue = Config.enabled,
         Callback = function(state)
@@ -152,7 +294,7 @@ do
         end,
     })
 
-    tab:CreateToggle({
+    UI.realisticToggle = tab:CreateToggle({
         Name = "Realistic Variance",
         CurrentValue = Config.realistic,
         Callback = function(state)
@@ -160,7 +302,7 @@ do
         end,
     })
 
-    tab:CreateInput({
+    UI.fpsInput = tab:CreateInput({
         Name = "Target FPS",
         PlaceholderText = tostring(Config.value),
         RemoveTextAfterFocusLost = false,
@@ -169,7 +311,7 @@ do
         end,
     })
 
-    tab:CreateInput({
+    UI.rangeInput = tab:CreateInput({
         Name = "Variance Range",
         PlaceholderText = tostring(Config.realisticRange),
         RemoveTextAfterFocusLost = false,
@@ -182,7 +324,7 @@ end
 do
     local tab = Window:CreateTab("FPS Copier", "users")
 
-    tab:CreateToggle({
+    UI.copyToggle = tab:CreateToggle({
         Name = "Copy Player FPS",
         CurrentValue = Config.copy,
         Callback = function(state)
