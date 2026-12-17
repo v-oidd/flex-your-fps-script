@@ -1,7 +1,8 @@
 -- Services
-local Players    = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local StarterGui = game:GetService("StarterGui")
+local Players         = game:GetService("Players")
+local RunService      = game:GetService("RunService")
+local StarterGui      = game:GetService("StarterGui")
+local TeleportService = game:GetService("TeleportService")
 
 -- Constants
 local PLACE_ID = 18667984660
@@ -185,6 +186,24 @@ do
 
     Players.PlayerAdded:Connect(refreshPlayers)
     Players.PlayerRemoving:Connect(refreshPlayers)
+end
+
+do
+    local tab = Window:CreateTab("Misc", "settings")
+
+    tab:CreateButton({
+        Name = "Rejoin Server",
+        Callback = function()
+            local lp = Players.LocalPlayer
+            if #Players:GetPlayers() <= 1 then
+                lp:Kick("\nRejoining...")
+                task.wait()
+                TeleportService:Teleport(game.PlaceId, lp)
+            else
+                TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, lp)
+            end
+        end,
+    })
 end
 
 -- Ready
