@@ -301,20 +301,20 @@ do
         end,
     })
 
-    UI.realisticToggle = tab:CreateToggle({
-        Name = "Realistic Variance",
-        CurrentValue = Config.realistic,
-        Callback = function(state)
-            Config.realistic = state
-        end,
-    })
-
     UI.fpsInput = tab:CreateInput({
         Name = "Target FPS",
         PlaceholderText = tostring(Config.value),
         RemoveTextAfterFocusLost = false,
         Callback = function(text)
             Config.value = tonumber(text) or Config.value
+        end,
+    })
+
+    UI.realisticToggle = tab:CreateToggle({
+        Name = "Realistic Variance",
+        CurrentValue = Config.realistic,
+        Callback = function(state)
+            Config.realistic = state
         end,
     })
 
