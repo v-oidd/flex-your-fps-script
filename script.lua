@@ -6,6 +6,7 @@ local TweenService    = game:GetService("TweenService")
 local CoreGui         = game:GetService("CoreGui")
 local Stats           = game:GetService("Stats")
 local TeleportService = game:GetService("TeleportService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 -- Constants
 local PLACE_ID = 18667984660
@@ -405,7 +406,7 @@ local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 -- screen (minus a margin) so it fits phones. The watcher is installed BEFORE
 -- CreateWindow and clamps Main the instant it is created -- so even Rayfield's
 -- open/reveal animation runs at the final width, with no 500px flash.
-local WINDOW_WIDTH  = 550
+local WINDOW_WIDTH  = 675
 local SCREEN_MARGIN = 24
 do
     local root = (gethui and gethui()) or CoreGui
@@ -681,6 +682,105 @@ if features.os then
                 Image = "circle-check",
             })
             TeleportService:Teleport(game.PlaceId, Players.LocalPlayer)
+        end,
+    })
+end
+
+-- Obby Badges
+do
+    local tab = Window:CreateTab("Obby Badges", "award")
+
+    local OBBY_LIST = { "Easy", "Medium", "Hard", "Extreme", "Terrifying" }
+
+    tab:CreateButton({
+        Name = "Get Badges",
+        Callback = function()
+            local obbyRemote = ReplicatedStorage:FindFirstChild("Obby")
+            local homeRemote = ReplicatedStorage:FindFirstChild("Home")
+            local map        = workspace:FindFirstChild("Map")
+            local obbies     = map and map:FindFirstChild("Obbies")
+
+            if not (obbyRemote and obbies and firetouchinterest) then
+                Rayfield:Notify({
+                    Title = "Obby Badges",
+                    Content = "Missing Obby remote / Map.Obbies folder — can't run.",
+                    Duration = 6,
+                    Image = "triangle-alert",
+                })
+                return
+            end
+
+            task.spawn(function()
+                Rayfield:Notify({
+                    Title = "Obby Badges",
+                    Content = "Running — teleporting through each stage...",
+                    Duration = 4,
+                    Image = "loader",
+                })
+
+                -- Obby:FireServer(stage) teleports you to that stage, but has a short
+                -- (~1s) cooldown: a fire during cooldown is dropped, not queued. The
+                -- stage streams in afterwards (StreamingEnabled). So re-fire until the
+                -- stage's own 'badge' part loads (it only exists on us once we're there),
+                -- then touch it to trigger the server-side badge-grant Script.
+                local function reach(stage, timeout)
+                    local folder = obbies:FindFirstChild(stage)
+                    if not folder then return nil, nil end
+                    local t0, lastFire = os.clock(), -10
+                    while os.clock() - t0 < timeout do
+                        if os.clock() - lastFire >= 1.1 then
+                            obbyRemote:FireServer(stage)
+                            lastFire = os.clock()
+                        end
+                        task.wait(0.1)
+                        local badge = folder:FindFirstChild("badge")
+                        local char  = Players.LocalPlayer.Character
+                        local hrp   = char and char:FindFirstChild("HumanoidRootPart")
+                        if badge and hrp then
+                            return badge, hrp
+                        end
+                    end
+                    return nil, nil
+                end
+
+                local granted = 0
+                for _, v in ipairs(OBBY_LIST) do
+                    local badge, hrp = reach(v, 15)
+                    if badge and hrp then
+                        firetouchinterest(badge, hrp, 0)
+                        firetouchinterest(badge, hrp, 1)
+                        granted += 1
+                    end
+                end
+
+                -- Home:FireServer() returns you to the lobby, but shares the teleport
+                -- cooldown, so re-fire until we actually leave the last stage.
+                if homeRemote then
+                    local char = Players.LocalPlayer.Character
+                    local hrp  = char and char:FindFirstChild("HumanoidRootPart")
+                    local from = hrp and hrp.Position
+                    local t0, lastFire = os.clock(), -10
+                    while os.clock() - t0 < 10 do
+                        if os.clock() - lastFire >= 1.1 then
+                            homeRemote:FireServer()
+                            lastFire = os.clock()
+                        end
+                        task.wait(0.1)
+                        char = Players.LocalPlayer.Character
+                        hrp  = char and char:FindFirstChild("HumanoidRootPart")
+                        if hrp and from and (hrp.Position - from).Magnitude > 50 then
+                            break
+                        end
+                    end
+                end
+
+                Rayfield:Notify({
+                    Title = "Obby Badges",
+                    Content = "Touched " .. granted .. "/" .. #OBBY_LIST .. " badges, returned to lobby.",
+                    Duration = 6,
+                    Image = (granted == #OBBY_LIST) and "circle-check" or "triangle-alert",
+                })
+            end)
         end,
     })
 end
