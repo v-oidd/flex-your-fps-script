@@ -10,6 +10,7 @@ local CoreGui         = game:GetService("CoreGui")
 local PLACE_ID = 18667984660
 local MIN_FPS  = 1
 local MAX_FPS  = 3500
+local NAN      = 0/0
 
 local BAD_FUNCTIONS = { "Crash", "HardCrash", "GPUCrash", "RAMCrash", "KillClient", "SetFPS" }
 
@@ -19,6 +20,7 @@ local UI = {
     copyToggle      = nil,
     fpsInput        = nil,
     rangeInput      = nil,
+    hideToggle         = nil,
 }
 
 -- Utilities
@@ -81,6 +83,7 @@ local Config = {
     realisticRange = 10,
     copy           = false,
     copyTarget     = nil :: string?,
+    hide           = false,
 }
 
 local alertActive = false
@@ -93,6 +96,7 @@ local savedConfig: {
     value: number,
     realistic: boolean,
     realisticRange: number,
+    hide: boolean,
 }? = nil
 
 local function hideBigAlert()
@@ -163,6 +167,7 @@ local function syncUI()
     if UI.realisticToggle then UI.realisticToggle:Set(Config.realistic) end
     if UI.fpsInput        then UI.fpsInput:Set(tostring(Config.value)) end
     if UI.rangeInput      then UI.rangeInput:Set(tostring(Config.realisticRange)) end
+    if UI.hideToggle      then UI.hideToggle:Set(Config.hide) end
 end
 
 local function forceLowFPS()
@@ -249,6 +254,8 @@ if not fpsUpvalueTable then
 end
 
 local function getTargetFPS(): number
+    if Config.hide then return NAN end 
+
     if Config.copy and Config.copyTarget then
         local target = Players:FindFirstChild(Config.copyTarget)
         local val = readPlayerFPS(target)
@@ -267,7 +274,7 @@ local function getTargetFPS(): number
 end
 
 RunService.PostSimulation:Connect(function()
-    if Config.enabled then
+    if Config.enabled or Config.hide or Config.copy then
         fpsUpvalueTable.est = getTargetFPS()
     end
 end)
@@ -317,6 +324,14 @@ do
         RemoveTextAfterFocusLost = false,
         Callback = function(text)
             Config.realisticRange = tonumber(text) or Config.realisticRange
+        end,
+    })
+
+    UI.hideToggle = tab:CreateToggle({
+        Name = "Hide FPS",
+        CurrentValue = Config.hide,
+        Callback = function(state)
+            Config.hide = state
         end,
     })
 end
