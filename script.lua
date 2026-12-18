@@ -2,25 +2,39 @@
 local Players         = game:GetService("Players")
 local RunService      = game:GetService("RunService")
 local StarterGui      = game:GetService("StarterGui")
-local TeleportService = game:GetService("TeleportService")
 local TweenService    = game:GetService("TweenService")
 local CoreGui         = game:GetService("CoreGui")
+local Stats           = game:GetService("Stats")
 
 -- Constants
 local PLACE_ID = 18667984660
 local MIN_FPS  = 1
 local MAX_FPS  = 3500
+local MIN_RAM  = 32.0
+local MAX_RAM  = 8192.0
+local MIN_RES  = 1
+local MAX_RES  = 10240
 local NAN      = 0/0
 
 local BAD_FUNCTIONS = { "Crash", "HardCrash", "GPUCrash", "RAMCrash", "KillClient", "SetFPS" }
 
+local ADONIS_URL = "https://raw.githubusercontent.com/Pixeluted/adoniscries/main/Source.lua"
+
 local UI = {
     enabledToggle   = nil,
     realisticToggle = nil,
-    copyToggle      = nil,
     fpsInput        = nil,
     rangeInput      = nil,
-    hideToggle         = nil,
+    hideToggle      = nil,
+    ramToggle          = nil,
+    ramInput           = nil,
+    ramRealisticToggle = nil,
+    ramRangeInput      = nil,
+    resToggle          = nil,
+    resWidthInput   = nil,
+    resHeightInput  = nil,
+    gfxToggle       = nil,
+    gfxDropdown     = nil,
 }
 
 -- Utilities
@@ -33,23 +47,6 @@ local function notify(title: string, text: string, icon: string?)
     })
 end
 
-local function readPlayerFPS(player: Player?): number?
-    local char  = player and player.Character
-    local head  = char and char:FindFirstChild("Head")
-    local gui   = head and head:FindFirstChild("fpsGui")
-    local label = gui and gui:FindFirstChild("FPS")
-
-    return label and tonumber(label.Text:match("%d+")) or nil
-end
-
-local function getPlayerNames(): { string }
-    local names = {}
-    for _, player in Players:GetPlayers() do
-        table.insert(names, player.Name)
-    end
-    return names
-end
-
 -- Guards
 if getgenv and getgenv().FLEXER_LOADED then
     return notify("Warning", "Flexer V3 is already loaded")
@@ -59,21 +56,33 @@ if game.PlaceId ~= PLACE_ID then
     return notify("Error", "Unsupported game")
 end
 
-if not getconnections then
-    return notify("Error", "Executor missing getconnections")
+-- Adonis Bypass
+local adonisOk, adonisErr = pcall(function()
+    loadstring(game:HttpGet(ADONIS_URL))()
+end)
+if not adonisOk then
+    warn("[adoniscries] failed to run:", adonisErr)
+    return notify("Error", "Adonis bypass failed to run — aborting")
 end
 
-if not getupvalue then
-    return notify("Error", "Executor missing getupvalue")
-end
+-- Capability probe (each feature enables only if its functions exist)
+local caps = {
+    getconnections = getconnections ~= nil,
+    getupvalue     = getupvalue ~= nil,
+    getgc          = getgc ~= nil,
+    hookfunction   = hookfunction ~= nil,
+    hookmetamethod = hookmetamethod ~= nil,
+}
 
-if not getgc then
-    return notify("Error", "Executor missing getgc")
-end
+local features = {
+    fps       = caps.getconnections and caps.getupvalue,
+    anticrash = caps.getgc and caps.hookfunction,
+    ram       = caps.hookfunction,
+    display   = caps.hookmetamethod,
+}
 
-if not hookfunction then
-    return notify("Error", "Executor missing hookfunction")
-end
+-- Default graphics level (Automatic is common and signs as max)
+local DEFAULT_GFX = Enum.SavedQualitySetting.Automatic
 
 -- Configuration
 local Config = {
@@ -81,9 +90,16 @@ local Config = {
     value          = 60,
     realistic      = false,
     realisticRange = 10,
-    copy           = false,
-    copyTarget     = nil :: string?,
     hide           = false,
+    ramSpoof          = false,
+    ramValue          = 1400.0,                         -- MB; clamped 32..8192
+    ramRealistic      = false,
+    ramRealisticRange = 5,                              -- MB of downward jitter
+    resSpoof          = false,
+    resWidth       = 1920,                              -- each axis clamped 1..10240
+    resHeight      = 1080,
+    gfxSpoof       = false,
+    gfxValue       = DEFAULT_GFX,  -- must be an EnumItem
 }
 
 local alertActive = false
@@ -92,7 +108,6 @@ local hideAlertFn: (() -> ())? = nil
 local isForcedLow = false
 local savedConfig: {
     enabled: boolean,
-    copy: boolean,
     value: number,
     realistic: boolean,
     realisticRange: number,
@@ -163,7 +178,6 @@ end
 
 local function syncUI()
     if UI.enabledToggle   then UI.enabledToggle:Set(Config.enabled) end
-    if UI.copyToggle      then UI.copyToggle:Set(Config.copy) end
     if UI.realisticToggle then UI.realisticToggle:Set(Config.realistic) end
     if UI.fpsInput        then UI.fpsInput:Set(tostring(Config.value)) end
     if UI.rangeInput      then UI.rangeInput:Set(tostring(Config.realisticRange)) end
@@ -175,7 +189,6 @@ local function forceLowFPS()
         isForcedLow = true
         savedConfig = {
             enabled        = Config.enabled,
-            copy           = Config.copy,
             value          = Config.value,
             realistic      = Config.realistic,
             realisticRange = Config.realisticRange,
@@ -183,7 +196,6 @@ local function forceLowFPS()
     end
 
     Config.enabled        = true
-    Config.copy           = false
     Config.value          = 4
     Config.realistic      = true
     Config.realisticRange = 3
@@ -201,7 +213,6 @@ local function restoreFPS()
 
     if savedConfig then
         Config.enabled        = savedConfig.enabled
-        Config.copy           = savedConfig.copy
         Config.value          = savedConfig.value
         Config.realistic      = savedConfig.realistic
         Config.realisticRange = savedConfig.realisticRange
@@ -212,24 +223,60 @@ local function restoreFPS()
     hideBigAlert()
 end
 
--- Anti-Crash / Function Hooks
-for _, v in pairs(getgc()) do
-    if type(v) == "function" then
-        local info = debug.getinfo(v)
-        local functionName = info and info.name
+-- Anti-Crash / Function Hooks (needs getgc + hookfunction)
+if features.anticrash then
+    for _, v in pairs(getgc()) do
+        if type(v) == "function" then
+            local info = debug.getinfo(v)
+            local functionName = info and info.name
 
-        if info and info.source and info.source:find("=.Client.Core.Functions", 1, true) then
-            if table.find(BAD_FUNCTIONS, functionName) then
-                hookfunction(v, function()
-                    forceLowFPS()
-                end)
-            elseif functionName == "RestoreFPS" then
-                hookfunction(v, function()
-                    restoreFPS()
-                end)
+            if info and info.source and info.source:find("=.Client.Core.Functions", 1, true) then
+                if table.find(BAD_FUNCTIONS, functionName) then
+                    hookfunction(v, function()
+                        forceLowFPS()
+                    end)
+                elseif functionName == "RestoreFPS" then
+                    hookfunction(v, function()
+                        restoreFPS()
+                    end)
+                end
             end
         end
     end
+end
+
+-- RAM (needs hookfunction)
+if features.ram then
+    local realMemory
+    realMemory = hookfunction(Stats.GetTotalMemoryUsageMb, function(self, ...)
+        if Config.ramSpoof then
+            local base = math.clamp(Config.ramValue, MIN_RAM, MAX_RAM)
+            if Config.ramRealistic then
+                local range = math.max(0, Config.ramRealisticRange)
+                base -= math.random() * range
+            end
+            return math.clamp(base, MIN_RAM, MAX_RAM)
+        end
+        return realMemory(self, ...)
+    end)
+end
+
+-- Resolution + Graphics (needs hookmetamethod)
+if features.display then
+    local realIndex
+    realIndex = hookmetamethod(game, "__index", function(self, key)
+        if Config.gfxSpoof and key == "SavedQualityLevel" then
+            return Config.gfxValue
+        end
+        if Config.resSpoof and key == "ViewportSize"
+            and typeof(self) == "Instance" and self:IsA("Camera") then
+            return Vector2.new(
+                math.clamp(Config.resWidth, MIN_RES, MAX_RES),
+                math.clamp(Config.resHeight, MIN_RES, MAX_RES)
+            )
+        end
+        return realIndex(self, key)
+    end)
 end
 
 -- FPS Hook (PreRender upvalue injection)
@@ -248,21 +295,16 @@ local function findFpsTable()
     return nil
 end
 
-local fpsUpvalueTable = findFpsTable()
-if not fpsUpvalueTable then
-    return notify("Error", "Could not locate FPS upvalue table")
+local fpsUpvalueTable = nil
+if features.fps then
+    fpsUpvalueTable = findFpsTable()
+    if not fpsUpvalueTable then
+        features.fps = false          -- table not found
+    end
 end
 
 local function getTargetFPS(): number
-    if Config.hide then return NAN end 
-
-    if Config.copy and Config.copyTarget then
-        local target = Players:FindFirstChild(Config.copyTarget)
-        local val = readPlayerFPS(target)
-        if val then
-            return math.clamp(val, MIN_FPS, MAX_FPS)
-        end
-    end
+    if Config.hide then return NAN end
 
     local base = math.clamp(Config.value, MIN_FPS, MAX_FPS)
     if Config.realistic then
@@ -273,11 +315,13 @@ local function getTargetFPS(): number
     return math.clamp(base, MIN_FPS, MAX_FPS)
 end
 
-RunService.PostSimulation:Connect(function()
-    if Config.enabled or Config.hide or Config.copy then
-        fpsUpvalueTable.est = getTargetFPS()
-    end
-end)
+if features.fps then
+    RunService.PostSimulation:Connect(function()
+        if Config.enabled or Config.hide then
+            fpsUpvalueTable.est = getTargetFPS()
+        end
+    end)
+end
 
 -- UI
 local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
@@ -290,11 +334,11 @@ local Window = Rayfield:CreateWindow({
     KeySystem = false,
 })
 
-do
-    local tab = Window:CreateTab("FPS Modifier", "gauge")
+if features.fps then
+    local tab = Window:CreateTab("FPS Spoof", "gauge")
 
     UI.enabledToggle = tab:CreateToggle({
-        Name = "Enable FPS Spoof",
+        Name = "Spoof FPS",
         CurrentValue = Config.enabled,
         Callback = function(state)
             Config.enabled = state
@@ -302,7 +346,7 @@ do
     })
 
     UI.fpsInput = tab:CreateInput({
-        Name = "Target FPS",
+        Name = "FPS",
         PlaceholderText = tostring(Config.value),
         RemoveTextAfterFocusLost = false,
         Callback = function(text)
@@ -336,50 +380,105 @@ do
     })
 end
 
-do
-    local tab = Window:CreateTab("FPS Copier", "users")
+if features.ram then
+    local tab = Window:CreateTab("RAM Spoof", "cpu")
 
-    UI.copyToggle = tab:CreateToggle({
-        Name = "Copy Player FPS",
-        CurrentValue = Config.copy,
+    UI.ramToggle = tab:CreateToggle({
+        Name = "Spoof RAM",
+        CurrentValue = Config.ramSpoof,
         Callback = function(state)
-            Config.copy = state
+            Config.ramSpoof = state
         end,
     })
 
-    local dropdown = tab:CreateDropdown({
-        Name = "Target Player",
-        Options = getPlayerNames(),
-        CurrentOption = {},
-        MultipleOptions = false,
-        Callback = function(options)
-            Config.copyTarget = options[1]
+    UI.ramInput = tab:CreateInput({
+        Name = "RAM (MB)",
+        PlaceholderText = tostring(Config.ramValue),
+        RemoveTextAfterFocusLost = false,
+        Callback = function(text)
+            Config.ramValue = tonumber(text) or Config.ramValue
         end,
     })
 
-    local function refreshPlayers()
-        task.defer(function()
-            dropdown:Refresh(getPlayerNames())
-        end)
-    end
+    UI.ramRealisticToggle = tab:CreateToggle({
+        Name = "Realistic Variance",
+        CurrentValue = Config.ramRealistic,
+        Callback = function(state)
+            Config.ramRealistic = state
+        end,
+    })
 
-    Players.PlayerAdded:Connect(refreshPlayers)
-    Players.PlayerRemoving:Connect(refreshPlayers)
+    UI.ramRangeInput = tab:CreateInput({
+        Name = "Variance Range (MB)",
+        PlaceholderText = tostring(Config.ramRealisticRange),
+        RemoveTextAfterFocusLost = false,
+        Callback = function(text)
+            Config.ramRealisticRange = tonumber(text) or Config.ramRealisticRange
+        end,
+    })
 end
 
-do
-    local tab = Window:CreateTab("Misc", "settings")
+if features.display then
+    local tab = Window:CreateTab("Display Spoof", "monitor")
 
-    tab:CreateButton({
-        Name = "Rejoin Server",
-        Callback = function()
-            local lp = Players.LocalPlayer
-            if #Players:GetPlayers() <= 1 then
-                lp:Kick("\nRejoining...")
-                task.wait()
-                TeleportService:Teleport(game.PlaceId, lp)
-            else
-                TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, lp)
+    -- Resolution
+    UI.resToggle = tab:CreateToggle({
+        Name = "Spoof Resolution",
+        CurrentValue = Config.resSpoof,
+        Callback = function(state)
+            Config.resSpoof = state
+        end,
+    })
+
+    UI.resWidthInput = tab:CreateInput({
+        Name = "Width",
+        PlaceholderText = tostring(Config.resWidth),
+        RemoveTextAfterFocusLost = false,
+        Callback = function(text)
+            Config.resWidth = tonumber(text) or Config.resWidth
+        end,
+    })
+
+    UI.resHeightInput = tab:CreateInput({
+        Name = "Height",
+        PlaceholderText = tostring(Config.resHeight),
+        RemoveTextAfterFocusLost = false,
+        Callback = function(text)
+            Config.resHeight = tonumber(text) or Config.resHeight
+        end,
+    })
+
+    -- Graphics quality
+    local function gfxLabel(item): string
+        if item == Enum.SavedQualitySetting.Automatic then return "Auto" end
+        return tostring(item.Value)
+    end
+
+    local gfxOptions = {}
+    local gfxByLabel = {}
+    for _, item in Enum.SavedQualitySetting:GetEnumItems() do
+        local label = gfxLabel(item)
+        table.insert(gfxOptions, label)
+        gfxByLabel[label] = item
+    end
+
+    UI.gfxToggle = tab:CreateToggle({
+        Name = "Spoof Graphics Quality",
+        CurrentValue = Config.gfxSpoof,
+        Callback = function(state)
+            Config.gfxSpoof = state
+        end,
+    })
+
+    UI.gfxDropdown = tab:CreateDropdown({
+        Name = "Graphics Level",
+        Options = gfxOptions,
+        CurrentOption = { gfxLabel(Config.gfxValue) },
+        MultipleOptions = false,
+        Callback = function(options)
+            local item = options[1] and gfxByLabel[options[1]]
+            if item then
+                Config.gfxValue = item
             end
         end,
     })
@@ -394,5 +493,41 @@ Rayfield:Notify({
     Title = "Flexer V3 Loaded",
     Content = "Created by .void__",
     Duration = 5,
-    Image = 18911834990,
+    Image = "circle-check",
 })
+
+-- Report disabled features
+local function missingFns(names: { string }): string
+    local out = {}
+    for _, n in ipairs(names) do
+        if not caps[n] then table.insert(out, n) end
+    end
+    return table.concat(out, ", ")
+end
+
+local disabled = {}
+if not features.fps then
+    if caps.getconnections and caps.getupvalue then
+        table.insert(disabled, "FPS Spoof (FPS table not found)")
+    else
+        table.insert(disabled, "FPS Spoof (needs " .. missingFns({ "getconnections", "getupvalue" }) .. ")")
+    end
+end
+if not features.anticrash then
+    table.insert(disabled, "Anti-Lag (needs " .. missingFns({ "getgc", "hookfunction" }) .. ")")
+end
+if not features.ram then
+    table.insert(disabled, "RAM Spoof (needs hookfunction)")
+end
+if not features.display then
+    table.insert(disabled, "Resolution/Graphics Spoof (needs hookmetamethod)")
+end
+
+if #disabled > 0 then
+    Rayfield:Notify({
+        Title = "Features Disabled",
+        Content = table.concat(disabled, "\n"),
+        Duration = 10,
+        Image = "alert-triangle",
+    })
+end
