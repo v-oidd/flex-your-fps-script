@@ -65,7 +65,7 @@ end
 
 -- Guards
 if getgenv and getgenv().FLEXER_LOADED then
-    return notify("Warning", "Flexer V3 is already loaded")
+    return notify("Warning", "Flexer is already loaded")
 end
 
 if game.PlaceId ~= PLACE_ID then
@@ -460,8 +460,8 @@ do
 end
 
 local Window = Rayfield:CreateWindow({
-    Name = "Flexer V3",
-    LoadingTitle = "Flexer V3",
+    Name = "Flexer",
+    LoadingTitle = "Flexer",
     LoadingSubtitle = "by .void__",
     ConfigurationSaving = { Enabled = false },
     KeySystem = false,
