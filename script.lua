@@ -5,6 +5,7 @@ local StarterGui      = game:GetService("StarterGui")
 local TweenService    = game:GetService("TweenService")
 local CoreGui         = game:GetService("CoreGui")
 local Stats           = game:GetService("Stats")
+local TeleportService = game:GetService("TeleportService")
 
 -- Constants
 local PLACE_ID = 18667984660
@@ -20,21 +21,35 @@ local BAD_FUNCTIONS = { "Crash", "HardCrash", "GPUCrash", "RAMCrash", "KillClien
 
 local ADONIS_URL = "https://raw.githubusercontent.com/Pixeluted/adoniscries/main/Source.lua"
 
+-- OS spoof presets (device fingerprint; saved choice applies next run).
+local OS_FILE  = "flexer_os.txt"
+local OS_ORDER = { "Off", "Windows", "MacOS", "Linux", "Mobile", "Console", "VR", "Unknown" }
+local OS_PRESETS = {
+    Windows = { vr = false, tenFoot = false, isWindows = true,  sensors = false, touch = false, keyboard = true,  mouse = true,  apple = false, version = false         },
+    MacOS   = { vr = false, tenFoot = false, isWindows = false, sensors = false, touch = false, keyboard = true,  mouse = true,  apple = true,  version = false         },
+    Linux   = { vr = false, tenFoot = false, isWindows = false, sensors = false, touch = false, keyboard = true,  mouse = true,  apple = false, version = "2.744.1081"   },
+    Mobile  = { vr = false, tenFoot = false, isWindows = false, sensors = true,  touch = true,  keyboard = false, mouse = false, apple = false, version = "2.744.1081"   },
+    Console = { vr = false, tenFoot = true,  isWindows = false, sensors = false, touch = false, keyboard = false, mouse = false, apple = false, version = "1.744.1081"   },
+    VR      = { vr = true,  tenFoot = false, isWindows = true,  sensors = false, touch = false, keyboard = true,  mouse = true,  apple = false, version = false         },
+    Unknown = { vr = false, tenFoot = false, isWindows = false, sensors = false, touch = false, keyboard = true,  mouse = true,  apple = false, version = ""            },
+}
+
 local UI = {
-    enabledToggle   = nil,
-    realisticToggle = nil,
-    fpsInput        = nil,
-    rangeInput      = nil,
-    hideToggle      = nil,
+    enabledToggle      = nil,
+    realisticToggle    = nil,
+    fpsInput           = nil,
+    rangeInput         = nil,
+    hideToggle         = nil,
     ramToggle          = nil,
     ramInput           = nil,
     ramRealisticToggle = nil,
     ramRangeInput      = nil,
     resToggle          = nil,
-    resWidthInput   = nil,
-    resHeightInput  = nil,
-    gfxToggle       = nil,
-    gfxDropdown     = nil,
+    resWidthInput      = nil,
+    resHeightInput     = nil,
+    gfxToggle          = nil,
+    gfxDropdown        = nil,
+    osDropdown         = nil,
 }
 
 -- Utilities
@@ -56,15 +71,6 @@ if game.PlaceId ~= PLACE_ID then
     return notify("Error", "Unsupported game")
 end
 
--- Adonis Bypass
-local adonisOk, adonisErr = pcall(function()
-    loadstring(game:HttpGet(ADONIS_URL))()
-end)
-if not adonisOk then
-    warn("[adoniscries] failed to run:", adonisErr)
-    return notify("Error", "Adonis bypass failed to run — aborting")
-end
-
 -- Capability probe (each feature enables only if its functions exist)
 local caps = {
     getconnections = getconnections ~= nil,
@@ -72,6 +78,9 @@ local caps = {
     getgc          = getgc ~= nil,
     hookfunction   = hookfunction ~= nil,
     hookmetamethod = hookmetamethod ~= nil,
+    writefile      = writefile ~= nil,
+    readfile       = readfile ~= nil,
+    isfile         = isfile ~= nil,
 }
 
 local features = {
@@ -79,7 +88,71 @@ local features = {
     anticrash = caps.getgc and caps.hookfunction,
     ram       = caps.hookfunction,
     display   = caps.hookmetamethod,
+    os        = caps.getgc and caps.hookfunction and caps.writefile and caps.readfile and caps.isfile,
 }
+
+-- OS Spoof (rewrites + re-signs the one-time device report at the remote boundary)
+local savedOsChoice = "Off"
+if features.os and isfile(OS_FILE) then
+    local saved = readfile(OS_FILE)
+    local T = saved and OS_PRESETS[saved]
+    if T then
+        savedOsChoice = saved
+        local signer, state
+        local function resolve()
+            if signer and state then return true end
+            for _, o in ipairs(getgc(true)) do
+                if type(o) == "table" then
+                    if not signer and type(rawget(o, "sign")) == "function"
+                        and type(rawget(o, "b")) == "function"
+                        and type(rawget(o, "strNum")) == "function" then
+                        signer = o
+                    elseif not state and rawget(o, "secret") ~= nil
+                        and rawget(o, "variant") ~= nil then
+                        state = o
+                    end
+                    if signer and state then break end
+                end
+            end
+            return signer ~= nil and state ~= nil
+        end
+
+        local function signDevice(tbl, token)
+            return signer.sign(state.variant, state.secret, token,
+                signer.b(tbl.A), signer.b(tbl.B), signer.b(tbl.C),
+                signer.strNum(tbl.D), signer.b(tbl.E), signer.b(tbl.F),
+                signer.b(tbl.G), signer.b(tbl.H), signer.b(tbl.I))
+        end
+
+        local realFire
+        realFire = hookfunction(Instance.new("RemoteEvent").FireServer, function(self, payload, ...)
+            if type(payload) == "table" and payload.t == "device" and type(payload.tbl) == "table" then
+                if resolve() then
+                    local nt = {
+                        A = T.vr, B = T.tenFoot, C = T.isWindows,
+                        D = T.version or payload.tbl.D,
+                        E = T.sensors, F = T.touch, G = T.keyboard, H = T.mouse, I = T.apple,
+                    }
+                    local np = { t = "device", token = payload.token, tbl = nt, sig = signDevice(nt, payload.token) }
+                    return realFire(self, np, ...)
+                else
+                    warn("[OS Spoof] signer/state not found at device report; sent real")
+                end
+            end
+            return realFire(self, payload, ...)
+        end)
+    end
+end
+
+-- Run Adonis bypass (abort if it fails). Runs after the OS hook is installed so the
+-- device report is already protected before this HttpGet yields.
+local adonisOk, adonisErr = pcall(function()
+    loadstring(game:HttpGet(ADONIS_URL))()
+end)
+if not adonisOk then
+    warn("[adoniscries] failed to run:", adonisErr)
+    return notify("Error", "Adonis bypass failed to run — aborting")
+end
 
 -- Default graphics level (Automatic is common and signs as max)
 local DEFAULT_GFX = Enum.SavedQualitySetting.Automatic
@@ -295,13 +368,8 @@ local function findFpsTable()
     return nil
 end
 
+-- Resolved lazily; under Auto Execute the reporter may not exist yet at load.
 local fpsUpvalueTable = nil
-if features.fps then
-    fpsUpvalueTable = findFpsTable()
-    if not fpsUpvalueTable then
-        features.fps = false          -- table not found
-    end
-end
 
 local function getTargetFPS(): number
     if Config.hide then return NAN end
@@ -318,13 +386,77 @@ end
 if features.fps then
     RunService.PostSimulation:Connect(function()
         if Config.enabled or Config.hide then
-            fpsUpvalueTable.est = getTargetFPS()
+            if not fpsUpvalueTable then fpsUpvalueTable = findFpsTable() end
+            if fpsUpvalueTable then
+                fpsUpvalueTable.est = getTargetFPS()
+            end
         end
     end)
 end
 
 -- UI
 local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+
+-- Rayfield has no width option. Its "Main" frame is a fixed 500px (and tweens back
+-- to 500 on minimise/restore), and its "Topbar" has its OWN fixed 500px width that
+-- doesn't follow Main. Clamp the RENDERED width of both with a UISizeConstraint:
+-- Rayfield can tween Size freely, but the width stays fixed and only the height
+-- animates (so no minimise jitter). Capped at WINDOW_WIDTH but never wider than the
+-- screen (minus a margin) so it fits phones. The watcher is installed BEFORE
+-- CreateWindow and clamps Main the instant it is created -- so even Rayfield's
+-- open/reveal animation runs at the final width, with no 500px flash.
+local WINDOW_WIDTH  = 550
+local SCREEN_MARGIN = 24
+do
+    local root = (gethui and gethui()) or CoreGui
+    local done, conn = false, nil
+
+    local function clampWidth(obj, w)
+        local c = obj:FindFirstChild("DevWidthConstraint")
+        if not c then
+            c = Instance.new("UISizeConstraint")
+            c.Name = "DevWidthConstraint"
+            c.Parent = obj
+        end
+        c.MinSize = Vector2.new(w, 0)
+        c.MaxSize = Vector2.new(w, math.huge)
+    end
+
+    local function setup(main)
+        if done then return end
+        if not (main:IsA("GuiObject") and main.Name == "Main") then return end
+        local gui = main.Parent
+        if not (gui and gui:IsA("ScreenGui")) then return end
+        done = true
+        if conn then conn:Disconnect() end
+
+        local function apply()
+            local screenW = gui.AbsoluteSize.X
+            local w = WINDOW_WIDTH
+            if screenW > 0 then
+                w = math.min(WINDOW_WIDTH, math.max(300, screenW - SCREEN_MARGIN))
+            end
+            clampWidth(main, w)
+            local topbar = main:FindFirstChild("Topbar")
+            if topbar then clampWidth(topbar, w) end
+        end
+
+        apply()
+        gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(apply)
+        main.ChildAdded:Connect(function(ch)
+            if ch.Name == "Topbar" then apply() end
+        end)
+    end
+
+    -- Catch an already-open window, otherwise the one CreateWindow is about to build.
+    for _, sg in ipairs(root:GetChildren()) do
+        if sg:IsA("ScreenGui") then
+            local m = sg:FindFirstChild("Main")
+            if m then setup(m) end
+        end
+    end
+    if not done then conn = root.DescendantAdded:Connect(setup) end
+end
 
 local Window = Rayfield:CreateWindow({
     Name = "Flexer V3",
@@ -333,6 +465,29 @@ local Window = Rayfield:CreateWindow({
     ConfigurationSaving = { Enabled = false },
     KeySystem = false,
 })
+
+-- Hide Rayfield's faint element-type indicator labels ("button", etc.). They are
+-- covered by the right-side control on toggles/dropdowns/inputs, but show through
+-- on plain buttons. Rayfield re-shows them on minimise/restore, so clearing the
+-- Text (and keeping it cleared) is more robust than toggling Visible.
+-- Deferred so it runs after all tabs/elements are built.
+task.defer(function()
+    local root = (gethui and gethui()) or CoreGui
+    local gui  = root:FindFirstChild("Rayfield")
+    local main = gui and gui:FindFirstChild("Main")
+    if not main then return end
+    local function kill(lbl)
+        lbl.Text = ""
+        lbl:GetPropertyChangedSignal("Text"):Connect(function()
+            if lbl.Text ~= "" then lbl.Text = "" end
+        end)
+    end
+    for _, d in ipairs(main:GetDescendants()) do
+        if d:IsA("TextLabel") and d.Name == "ElementIndicator" then
+            kill(d)
+        end
+    end
+end)
 
 if features.fps then
     local tab = Window:CreateTab("FPS Spoof", "gauge")
@@ -350,7 +505,18 @@ if features.fps then
         PlaceholderText = tostring(Config.value),
         RemoveTextAfterFocusLost = false,
         Callback = function(text)
-            Config.value = tonumber(text) or Config.value
+            local n = tonumber(text)
+            if n then
+                Config.value = n
+                if n > 240 and savedOsChoice == "Mobile" then
+                    Rayfield:Notify({
+                        Title = "Mobile FPS Cap",
+                        Content = "The game caps Mobile devices at 240 FPS. Set your OS to a non-mobile platform (OS Spoof tab) to report higher.",
+                        Duration = 7,
+                        Image = "alert-triangle",
+                    })
+                end
+            end
         end,
     })
 
@@ -484,6 +650,41 @@ if features.display then
     })
 end
 
+if features.os then
+    local tab = Window:CreateTab("OS Spoof", "smartphone")
+
+    tab:CreateParagraph({
+        Title = "Applies next run",
+        Content = "Put this script in Auto Execute. A saved OS takes effect on your next join.",
+    })
+
+    local osSelection = savedOsChoice
+
+    UI.osDropdown = tab:CreateDropdown({
+        Name = "Target OS",
+        Options = OS_ORDER,
+        CurrentOption = { savedOsChoice },
+        MultipleOptions = false,
+        Callback = function(options)
+            osSelection = options[1] or "Off"
+        end,
+    })
+
+    tab:CreateButton({
+        Name = "Save OS Choice and Rejoin",
+        Callback = function()
+            writefile(OS_FILE, osSelection)
+            Rayfield:Notify({
+                Title = "OS Spoof",
+                Content = "Saved '" .. osSelection .. "' — rejoining...",
+                Duration = 5,
+                Image = "circle-check",
+            })
+            TeleportService:Teleport(game.PlaceId, Players.LocalPlayer)
+        end,
+    })
+end
+
 -- Ready
 if getgenv then
     getgenv().FLEXER_LOADED = true
@@ -507,11 +708,7 @@ end
 
 local disabled = {}
 if not features.fps then
-    if caps.getconnections and caps.getupvalue then
-        table.insert(disabled, "FPS Spoof (FPS table not found)")
-    else
-        table.insert(disabled, "FPS Spoof (needs " .. missingFns({ "getconnections", "getupvalue" }) .. ")")
-    end
+    table.insert(disabled, "FPS Spoof (needs " .. missingFns({ "getconnections", "getupvalue" }) .. ")")
 end
 if not features.anticrash then
     table.insert(disabled, "Anti-Lag (needs " .. missingFns({ "getgc", "hookfunction" }) .. ")")
@@ -520,7 +717,10 @@ if not features.ram then
     table.insert(disabled, "RAM Spoof (needs hookfunction)")
 end
 if not features.display then
-    table.insert(disabled, "Resolution/Graphics Spoof (needs hookmetamethod)")
+    table.insert(disabled, "Display Spoof (needs hookmetamethod)")
+end
+if not features.os then
+    table.insert(disabled, "OS Spoof (needs " .. missingFns({ "getgc", "hookfunction", "writefile", "readfile", "isfile" }) .. ")")
 end
 
 if #disabled > 0 then
