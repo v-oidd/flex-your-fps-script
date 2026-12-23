@@ -393,14 +393,17 @@ local function getTargetFPS(): number
 end
 
 if features.fps then
-    RunService.PostSimulation:Connect(function()
+    local function pin()
         if Config.enabled or Config.hide then
             if not fpsUpvalueTable then fpsUpvalueTable = findFpsTable() end
             if fpsUpvalueTable then
                 fpsUpvalueTable.est = getTargetFPS()
             end
         end
-    end)
+    end
+    RunService.PreRender:Connect(pin)
+    RunService.PreSimulation:Connect(pin)
+    RunService.PostSimulation:Connect(pin)
 end
 
 -- UI
