@@ -299,19 +299,27 @@ end
 
 -- Anti-Crash / Function Hooks (needs getgc + hookfunction)
 if features.anticrash then
+    local wantLow, wantRestore = false, false
+
+    task.spawn(function()
+        while task.wait(0.1) do
+            if wantLow then wantLow = false; forceLowFPS() end
+            if wantRestore then wantRestore = false; restoreFPS() end
+        end
+    end)
+
     for _, v in pairs(getgc()) do
         if type(v) == "function" then
             local info = debug.getinfo(v)
             local functionName = info and info.name
-
             if info and info.source and info.source:find("=.Client.Core.Functions", 1, true) then
                 if table.find(BAD_FUNCTIONS, functionName) then
                     hookfunction(v, function()
-                        forceLowFPS()
+                        wantLow = true
                     end)
                 elseif functionName == "RestoreFPS" then
                     hookfunction(v, function()
-                        restoreFPS()
+                        wantRestore = true
                     end)
                 end
             end
