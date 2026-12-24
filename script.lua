@@ -407,6 +407,7 @@ if features.fps then
 end
 
 -- UI
+getgenv().DISABLE_RAYFIELD_REQUESTS = true
 local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 
 -- Rayfield has no width option. Its "Main" frame is a fixed 500px (and tweens back
@@ -476,6 +477,7 @@ local Window = Rayfield:CreateWindow({
     LoadingSubtitle = "by .void__",
     ConfigurationSaving = { Enabled = false },
     KeySystem = false,
+    DisableRayfieldPrompts = true,
 })
 
 -- Hide Rayfield's faint element-type indicator labels ("button", etc.). They are
