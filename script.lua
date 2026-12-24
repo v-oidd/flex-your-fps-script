@@ -69,7 +69,7 @@ if getgenv and getgenv().FLEXER_LOADED then
 end
 
 if game.PlaceId ~= PLACE_ID then
-    return notify("Error", "Unsupported game")
+    return
 end
 
 -- Capability probe (each feature enables only if its functions exist)
